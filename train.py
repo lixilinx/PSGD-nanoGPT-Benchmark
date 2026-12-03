@@ -306,7 +306,7 @@ def main() -> None:  # noqa: C901
             prb_acc += prb
             runner.step(
                 args.lr * lr_at(step),
-                0.1 + 0.4 * math.exp(-step / 500),
+                0.5,
                 update_P,
             )
     else:
