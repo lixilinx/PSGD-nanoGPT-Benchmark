@@ -10,23 +10,26 @@ AI generated code.
 
 * **AdamW**: ```lr``` 4e-3; ```beta``` (0.9, 0.95); ```wd``` 0.1; grad-norm clip 1.0.\
   Searched {```lr```: 1e-3, 2e-3, 4e-3, 8e-3} x {```wd```: 0.05, 0.1}.
-* **Muon**: ```lr``` 0.02; ```wd``` 0.1; Nesterov momentum 0.95; 5 NS steps; torch.optim.Muon defaults.\
+* **Muon**: ```lr``` 0.02; ```wd``` 0.1; Nesterov momentum 0.95; 5 NS steps; torch.optim.Muon default ```adjust_lr_fn```.\
   AdamW on embeddings and LN: ```lr``` 2e-3; ```beta``` (0.9, 0.95), grad-norm clip 1.0.\
   Searched {```lr```: 0.01, 0.02, 0.04} x {```wd```: 0.05, 0.1, 0.2}.
 * **PSGD**: ```lr``` 7e-4; Nesterov momentum 0.95; ```preconditioner_max_skew``` = 1; ```wd``` 0.3.\
-  Searched {```lr```: 5e-4, 7e-4, 1e-3} x {```grad_clip_max_amps```: (1, 2.5), (1, 5), (2, 10)}; ```wd``` ~ 2e-4/```lr```, matching Muon's ```lr*wd```.
-
-  We try to match PSGD's settings with Muon's. Its other unique settings are not fully explored:\
-  (```lr_preconditioner```, ```betaL```): fixed to (0.5, 0.9); seems no gain by annealing to a small ```lr_preconditioner```; significantly faster initial convergence by increasing ```lr_preconditioner``` and decreasing ```betaL```.\
-  ```grad_clip_max_amps```: default (2, 10) is too loose, unstable training; (1, 2.5) clamps 1% numbers from N(0, 1) distribution.\
-  ```preconditioner_update_probability```: fixed to 1.0; seems no performance loss by annealing to ```1 - beta```.\
-  ```preconditioner_max_skew```: fixed to 1.0 to match Muon; slightly better performance with value > 1.0. 
+  Searched {```lr```: 5e-4, 7e-4, 1e-3} x {```grad_clip_max_amps```: (1, 2.5), (1, 5), (2, 10)}.\
+  Its ```wd``` ~ 2e-4/```lr```, matching Muon's ```lr*wd```, not searched; searched its ```lr``` around ```lr_muon / sqrt(fan_in)```. 
   
 ## Benchmarking results
 
-PSGD leads Muon by about 0.06. AdamW's results are not shown here (lagging Muon by roughly 0.05). 
+PSGD leads Muon by about 0.06 (AdamW's results lag Muon by similar amount, not shown). 
 
-All the optimizers are compiled and their walltimes per step are comparable (on my hardware: AdamW 313 ms; Muon 318 ms; PSGD 324 ms). PSGD's walltime can be further reduced without hurting performance by reducing ```preconditioner_update_probability```. 
+All the optimizers are compiled and their walltime-per-step is comparable (on my hardware: AdamW 313 ms; Muon 318 ms; PSGD 324 ms). PSGD's walltime can be further reduced without hurting performance by slowly annealing ```preconditioner_update_probability``` to ```1 - beta```. 
 
 ![](https://github.com/lixilinx/PSGD-nanoGPT-Benchmark/blob/main/nanogpt_convergence_curves.png)
 
+## Rationale of PSGD tunings
+
+We try to match PSGD's settings with Muon's so that preconditioner is the only major change factor. Then it's easy to transfer Muon's tunings to PSGD.  
+* ```grad_clip_max_amps```: default (2, 10) is too loose, unstable training. We clamp RMS to 1 to match with AdamW and Muon. Then, (1, 2 ~ 5) performs equally well. For standard normal distribution N(0, 1), element-wise clipping thresholds 2, 2.5 and 3 clamp 5%, 1% and 0.3% numbers, respectively. 
+* ```lr```: scaling PSGD preconditioned gradient with ```1/sqrt(fan_in)``` gives the Muon like update. Here, we have ```fan_in``` 512 and 2048, mapping Muon ```lr``` 0.02 to range [4.4e-4, 8.8e-4]. We haven't tried to tune PSGD with scaling ```1/sqrt(fan_in)```. It's a valid idea when ```fan_in``` varies in a large range (only by 4 times in nanoGPT).
+* ```max_skew``` and (```lr_preconditioner```, ```betaL```): fixed to 1 and (0.5, 0.9), respectively. As ```beta``` is high, PSGD is whitening a slowly varying momentum matrix. Then, ```lr_preconditioner``` 0.5 is a good choice when ```max_skew``` = 1 as it reduces to the NS iteration.
+
+**A note on the relationship between PSGD's and Muon's ```lr```.** We first multiply PSGD preconditioned matrix gradient with ```sqrt(min(fan_in, fan_out)/(fan_in*fan_out))``` to match its scale with Muon. By default, Muon's output is further scaled by ```sqrt(max(1, fan_out/fan_in))```. Multiplying the two scaling factors gives ```1/sqrt(fan_in)```. Hence, ```lr_psgd ~ lr_muon/sqrt(fan_in)```.   
