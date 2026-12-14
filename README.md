@@ -23,7 +23,7 @@ PSGD leads Muon by about 0.06 (AdamW's results lag Muon by similar amount, not s
 
 All the optimizers are compiled and their walltime-per-step is comparable (on my hardware: AdamW 313 ms; Muon 318 ms; PSGD 324 ms). PSGD's walltime can be further reduced without hurting performance by slowly annealing ```preconditioner_update_probability``` to ```1 - beta```. 
 
-![](https://github.com/lixilinx/PSGD-nanoGPT-Benchmark/blob/main/nanogpt_convergence_curves.png)
+![](https://github.com/lixilinx/PSGD-nanoGPT-Benchmark/blob/main/nanogpt.png)
 
 ## Rationale of PSGD tunings
 
@@ -39,3 +39,9 @@ We try to match PSGD's settings with Muon's so that preconditioner is the only m
 We have tested on a nanoMoE model too. There are only a few differences with the dense model: 8 expert GELU MLPs, each 512 => 1024 => 512 (one GELU MLP 512 => 2048 => 512 for dense); a router selecting top 2 experts per token; switch load-balancing loss with weight 0.01 (reporting the same cross-entropy loss). For Muon, AdamW handles the (8, 512) router MLP matrix. As Muon can only handle 2D tensors, PSGD uses one Kron-product preconditioner for each expert MLP matrix to align with Muon (other versions of PSGD can handle tensors directly). We expect to reduce the ```lr``` for Muon as the gradients become noisier, and increase the ```lr``` for PSGD as gradients become sparser, deviating from the thumb of rule ```lr_psgd ~ lr_muon/sqrt(fan_in)```. We scan a few ```lr``` for each optimizer. Again, PSGD leads Muon by a large margin and the gap keeps enlarging once PSGD has established its preconditioner fitting.        
 
 ![](https://github.com/lixilinx/PSGD-nanoGPT-Benchmark/blob/main/moe.png)
+
+## PSGD with kron(dense, dense) preconditioner for nanoGPT
+
+One can set ```max_skew``` to control the complexity of the PSGD preconditioner. With ```max_skew``` 0, PSGD uses kron(diag, diag) preconditioner and behaves like AdamW. With ```max_skew``` 4, PSGD uses kron(dense, dense) preconditioner for the dense nanoGPT model training, except for the word token embedding matrix. For PSGD with ```max_skew``` 4, we take the same tunings as PSGD ```max_skew``` 1 except that ```wd``` 0.1 and ```lr_preconditioner``` 0.2. The following convergence curves show that the kron(dense, dense) preconditioner is much more effective than a single side dense preconditioner.  
+
+![](https://github.com/lixilinx/PSGD-nanoGPT-Benchmark/blob/main/nanogpt_convergence_curves.png)
